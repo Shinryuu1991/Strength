@@ -1,12 +1,13 @@
-const CACHE = 'ironlog-v4';
+const CACHE = 'ironlog-v5';
 const ASSETS = [
   '/Strength/',
   '/Strength/index.html',
   '/Strength/style.css',
   '/Strength/app.js',
   '/Strength/manifest.json',
-  '/Strength/icons/icon-192.png',
-  '/Strength/icons/icon-512.png',
+  '/Strength/icons/iron-192.png',
+  '/Strength/icons/iron-512.png',
+  '/Strength/icons/iron-180.png',
   'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Inter:wght@400;500;600&display=swap',
   'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js',
 ];
