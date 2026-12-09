@@ -10,6 +10,8 @@ A progressive web app (PWA) for tracking your 3:1 loading cycle training program
 - **Deload mode** — automatically reduces to 2 sets and shows a reminder on W4
 - **PR detection** — flags personal records inline as you log
 - **Progress chart** — line chart per lift across all cycles
+- **Body tab** — daily weigh-ins and waist, 7-day average, weekly change and a calorie-check prompt
+- **Session dates** — each session records the day it was first logged
 - **Programme editor** — add, remove, rename exercises and training days
 - **Import / export** — load a preset plan, paste a programme as JSON, or copy the current plan
 - **Offline support** — works without internet after first load

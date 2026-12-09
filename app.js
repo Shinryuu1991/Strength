@@ -40,6 +40,8 @@ let state = {
   renamingDay: null,
   prevView: 'log',
   openNotes: {},
+  bodyweight: [],      // [{date:'YYYY-MM-DD', kg:Number, waist:Number|null}]
+  sessionDates: {},    // sessionKey -> 'YYYY-MM-DD' of first entry
 };
 
 /* ── PERSISTENCE ── */
@@ -151,7 +153,8 @@ function renderLogView() {
     return;
   }
   document.getElementById('sessionDay').textContent = dayObj.day + ' — ' + dayObj.label;
-  document.getElementById('sessionSubtitle').textContent = dayObj.exercises.map(e => e.name).join(' · ');
+  const loggedOn = state.sessionDates && state.sessionDates[getSessionKey(dayObj.day)];
+  document.getElementById('sessionSubtitle').textContent = (loggedOn ? getWeekKey() + ' · logged ' + fmtDate(loggedOn) + ' — ' : '') + dayObj.exercises.map(e => e.name).join(' · ');
   banner.style.display = isDeload ? 'block' : 'none';
 
   const key = getSessionKey(dayObj.day);
@@ -229,6 +232,7 @@ function ctxFor(el) {
   if (!ex) return null;
   if (!state.logData[key]) state.logData[key] = {};
   if (!Array.isArray(state.logData[key][ex.name])) state.logData[key][ex.name] = [];
+  stampSession(key);
   return { key, ex, ei, sets: state.logData[key][ex.name] };
 }
 
@@ -293,6 +297,7 @@ function handleNote(el) {
   if (!state.logData[key]) state.logData[key] = {};
   if (!state.logData[key]['__notes__']) state.logData[key]['__notes__'] = {};
   state.logData[key]['__notes__'][ex.name] = el.value;
+  stampSession(key);
   queueSave();
 }
 
@@ -325,7 +330,11 @@ function findPRWeek(lift, prKg) {
   for (const [key, session] of Object.entries(state.logData)) {
     if (Array.isArray(session[lift])) {
       for (const s of session[lift]) {
-        if (s && parseFloat(s.kg) === prKg) return key.split('_')[1] || key;
+        if (s && parseFloat(s.kg) === prKg) {
+          const wk = key.split('_')[1] || key;
+          const d = state.sessionDates && state.sessionDates[key];
+          return d ? wk + ' · ' + fmtDate(d) : wk;
+        }
       }
     }
   }
@@ -335,7 +344,9 @@ function findPRWeek(lift, prKg) {
 /* ── PROGRESS VIEW ── */
 function renderProgressView() {
   const prs = computePRs();
-  const sessionsLogged = Object.keys(state.logData).length;
+  // Count sessions with at least one logged rep, not every session that was merely opened.
+  const sessionsLogged = Object.values(state.logData).filter(sess => sess && Object.entries(sess).some(([n, sets]) =>
+    n !== '__notes__' && Array.isArray(sets) && sets.some(x => x && x.reps !== undefined && x.reps !== ''))).length;
   const totalPRs = Object.keys(prs).length;
   const bestBench = prs['Bench Press'] || '—';
   const weekLabel = ['Build', 'Overload', 'Push', 'Deload'][state.week - 1];
@@ -428,10 +439,11 @@ function switchView(v) {
   state.currentView = v;
   document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
   document.getElementById('view-' + v).classList.add('active');
-  document.querySelectorAll('#mainViewToggle .vt-btn').forEach((btn, i) => {
-    btn.classList.toggle('active', (i === 0 && v === 'log') || (i === 1 && v === 'progress'));
+  document.querySelectorAll('#mainViewToggle .vt-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === v);
   });
   if (v === 'progress') renderProgressView();
+  if (v === 'body') renderBodyView();
   document.getElementById('mainViewToggle').style.display = '';
   document.getElementById('editToggleBtn').textContent = 'Edit plan';
 }
@@ -457,6 +469,7 @@ function closeEditView() {
   buildDayTabs();
   renderLogView();
   if (state.currentView === 'progress') renderProgressView();
+  if (state.currentView === 'body') renderBodyView();
 }
 
 /* ── EDIT VIEW ── */
@@ -711,8 +724,173 @@ function fallbackCopy(text, done) {
   try { document.execCommand('copy'); done(); } catch (e) { showToast('Select the text and copy it'); }
 }
 
+/* ── DATES ── */
+// Local calendar dates as 'YYYY-MM-DD' (not UTC, so a 6am weigh-in lands on the right day).
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function dayNum(str) { const [y, m, d] = str.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; }
+function strFromDayNum(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+function fmtDate(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function stampSession(key) {
+  if (!state.sessionDates) state.sessionDates = {};
+  if (!state.sessionDates[key]) state.sessionDates[key] = todayStr();
+}
+
+/* ── BODY WEIGHT ── */
+function validBodyEntry(e) {
+  return e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && typeof e.kg === 'number' && e.kg > 0;
+}
+
+function saveBodyEntry() {
+  const date = document.getElementById('bwDate').value || todayStr();
+  const kg = parseFloat(document.getElementById('bwKg').value);
+  const waistRaw = parseFloat(document.getElementById('bwWaist').value);
+  if (!(kg > 20 && kg < 400)) { showToast('Enter a weight in kg'); return; }
+  const existing = (state.bodyweight || []).find(e => e.date === date);
+  // A blank waist box keeps whatever waist was already logged for that day.
+  const waist = waistRaw > 0 ? Math.round(waistRaw * 10) / 10 : (existing && existing.waist) || null;
+  const entry = { date, kg: Math.round(kg * 10) / 10, waist };
+  const list = (state.bodyweight || []).filter(e => e.date !== date);
+  list.push(entry);
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  state.bodyweight = list;
+  saveState();
+  document.getElementById('bwKg').value = '';
+  document.getElementById('bwWaist').value = '';
+  renderBodyView();
+  showToast('Weigh-in saved — ' + fmtDate(date));
+}
+
+function deleteBodyEntry(date) {
+  if (!window.confirm('Delete the weigh-in for ' + fmtDate(date) + '?')) return;
+  state.bodyweight = (state.bodyweight || []).filter(e => e.date !== date);
+  saveState();
+  renderBodyView();
+}
+
+// Mean weight of entries in the 7 days ending on `endDay` (a day number). Null if fewer than 3 entries.
+function weekAvg(entries, endDay) {
+  const inWin = entries.filter(e => { const n = dayNum(e.date); return n <= endDay && n > endDay - 7; });
+  if (inWin.length < 3) return null;
+  return inWin.reduce((a, e) => a + e.kg, 0) / inWin.length;
+}
+
+function bodyStats() {
+  const list = state.bodyweight || [];
+  if (!list.length) return null;
+  const latest = list[list.length - 1];
+  const end = dayNum(latest.date);
+  const avg = weekAvg(list, end);
+  const prevAvg = weekAvg(list, end - 7);
+  const firstAvg = weekAvg(list, dayNum(list[0].date) + 6);
+  const waists = list.filter(e => e.waist);
+  return {
+    latest, avg, prevAvg,
+    weekly: avg !== null && prevAvg !== null ? avg - prevAvg : null,
+    sinceStart: avg !== null && firstAvg !== null && end - dayNum(list[0].date) >= 7 ? avg - firstAvg : null,
+    waist: waists.length ? waists[waists.length - 1] : null,
+    waistFirst: waists.length > 1 ? waists[0] : null,
+  };
+}
+
+const signed = (v, dp) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(dp);
+
+function renderBodyView() {
+  const dateEl = document.getElementById('bwDate');
+  if (!dateEl.value) dateEl.value = todayStr();
+  const st = bodyStats();
+  const statsEl = document.getElementById('bwStats');
+  const adviceEl = document.getElementById('bwAdvice');
+  const listEl = document.getElementById('bwList');
+
+  if (!st) {
+    statsEl.innerHTML = '';
+    adviceEl.style.display = 'none';
+    listEl.innerHTML = '<div style="padding:1rem 0;font-family:var(--fm);font-size:13px;color:var(--text2)">No weigh-ins yet. Log one each morning.</div>';
+    buildBodyChart();
+    return;
+  }
+
+  const weeklyPct = st.weekly !== null ? st.weekly / st.prevAvg * 100 : null;
+  const dir = v => v === null ? '' : v < 0 ? ' down' : v > 0 ? ' up' : '';
+  statsEl.innerHTML = `
+    <div class="stat-card"><div class="stat-label">Latest</div><div class="stat-val">${st.latest.kg.toFixed(1)}kg</div><div class="stat-sub">${fmtDate(st.latest.date)}</div></div>
+    <div class="stat-card"><div class="stat-label">7-day avg</div><div class="stat-val">${st.avg !== null ? st.avg.toFixed(1) + 'kg' : '—'}</div><div class="stat-sub">${st.avg !== null ? 'last 7 days' : 'needs 3 weigh-ins'}</div></div>
+    <div class="stat-card"><div class="stat-label">Weekly change</div><div class="stat-val">${st.weekly !== null ? signed(st.weekly, 2) + 'kg' : '—'}</div><div class="stat-sub${dir(st.weekly)}">${weeklyPct !== null ? signed(weeklyPct, 2) + '% vs prior week' : 'needs 2 weeks'}</div></div>
+    <div class="stat-card"><div class="stat-label">Waist</div><div class="stat-val">${st.waist ? st.waist.waist + 'cm' : '—'}</div><div class="stat-sub${st.waistFirst ? dir(st.waist.waist - st.waistFirst.waist) : ''}">${st.waistFirst ? signed(st.waist.waist - st.waistFirst.waist, 1) + 'cm since start' : st.waist ? fmtDate(st.waist.date) : 'optional, weekly'}</div></div>
+    ${st.sinceStart !== null ? `<div class="stat-card" style="grid-column:1/-1"><div class="stat-label">Since start (7-day avg)</div><div class="stat-val">${signed(st.sinceStart, 1)}kg</div><div class="stat-sub">from first week's average</div></div>` : ''}`;
+
+  // Calorie check, using the cut's rules: hold at 0.25–1.0 kg/week loss, otherwise adjust 150–200 kcal.
+  if (st.weekly === null) {
+    adviceEl.className = 'bw-advice ok';
+    adviceEl.textContent = 'Calorie check unlocks after two weeks with at least 3 weigh-ins in each. Ignore the first-week water jump.';
+  } else {
+    const loss = -st.weekly;
+    if (loss < 0.25) {
+      adviceEl.className = 'bw-advice';
+      adviceEl.textContent = 'Losing ' + Math.max(loss, 0).toFixed(2) + ' kg/week: under target. Drop 150–200 kcal a day, then re-check in two weeks.';
+    } else if (loss > 1.0) {
+      adviceEl.className = 'bw-advice';
+      adviceEl.textContent = 'Losing ' + loss.toFixed(2) + ' kg/week: too fast, muscle is at risk. Add 150–200 kcal a day.';
+    } else {
+      adviceEl.className = 'bw-advice ok';
+      adviceEl.textContent = 'Losing ' + loss.toFixed(2) + ' kg/week: on track. Change nothing.';
+    }
+  }
+  adviceEl.style.display = 'block';
+
+  listEl.innerHTML = state.bodyweight.slice().reverse().slice(0, 90).map(e =>
+    `<div class="pr-row"><div><div class="pr-lift">${fmtDate(e.date)}</div>${e.waist ? `<div class="pr-week">waist ${e.waist}cm</div>` : ''}</div>`
+    + `<div style="display:flex;align-items:center"><div class="pr-val">${e.kg.toFixed(1)}kg</div><button class="bw-del" onclick="deleteBodyEntry('${e.date}')" aria-label="Delete">×</button></div></div>`
+  ).join('');
+
+  buildBodyChart();
+}
+
+let bwChartInst = null;
+function buildBodyChart() {
+  const list = state.bodyweight || [];
+  if (bwChartInst) { bwChartInst.destroy(); bwChartInst = null; }
+  if (!list.length || typeof Chart === 'undefined') return;
+  const byDay = {};
+  list.forEach(e => { byDay[dayNum(e.date)] = e.kg; });
+  const start = dayNum(list[0].date), end = dayNum(list[list.length - 1].date);
+  const labels = [], daily = [], trend = [];
+  for (let n = start; n <= end; n++) {
+    labels.push(fmtDate(strFromDayNum(n)).replace(/^\w+ /, ''));   // "11 Dec"
+    daily.push(byDay[n] !== undefined ? byDay[n] : null);
+    trend.push(weekAvg(list, n));
+  }
+  bwChartInst = new Chart(document.getElementById('bwChart'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Daily', data: daily, showLine: false, pointRadius: 3, pointBackgroundColor: 'rgba(128,128,128,0.55)', borderColor: 'transparent' },
+        { label: '7-day avg', data: trend, borderColor: '#1D9E75', backgroundColor: 'transparent', pointRadius: 0, borderWidth: 2.5, tension: .3, spanGaps: true },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, labels: { font: { family: 'DM Mono', size: 11 }, boxWidth: 10 } },
+        tooltip: { callbacks: { label: ctx => ctx.parsed.y !== null ? ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(1) + 'kg' : '' } }
+      },
+      scales: {
+        x: { ticks: { font: { family: 'DM Mono', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 6 }, grid: { display: false } },
+        y: { ticks: { font: { family: 'DM Mono', size: 11 }, callback: v => v + 'kg' }, grid: { color: 'rgba(128,128,128,0.1)' } }
+      }
+    }
+  });
+}
+
 /* ── FULL BACKUP / RESTORE ── */
-const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift'];
+const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift', 'bodyweight', 'sessionDates'];
 
 function backupAll() {
   const payload = { app: 'ironlog', version: 2, exportedAt: new Date().toISOString() };
@@ -753,13 +931,16 @@ function restoreFromFile(input) {
       if (!data || data.app !== 'ironlog' || typeof data.logData !== 'object' || !data.logData) throw new Error('Not an Iron Log backup');
       const programme = validateProgramme(data.programme);
       const sessions = Object.keys(data.logData).length;
+      const weighIns = Array.isArray(data.bodyweight) ? data.bodyweight.filter(validBodyEntry) : [];
       const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'unknown date';
-      if (!window.confirm('Restore backup from ' + when + '?\n\n' + programme.length + ' training days, ' + sessions + ' logged sessions.\n\nThis REPLACES everything currently in Iron Log on this device.')) return;
+      if (!window.confirm('Restore backup from ' + when + '?\n\n' + programme.length + ' training days, ' + sessions + ' logged sessions, ' + weighIns.length + ' weigh-ins.\n\nThis REPLACES everything currently in Iron Log on this device.')) return;
       state.programme = programme;
       state.logData = data.logData;
       state.cycle = parseInt(data.cycle, 10) || 1;
       state.week = Math.min(4, Math.max(1, parseInt(data.week, 10) || 1));
       if (typeof data.currentLift === 'string') state.currentLift = data.currentLift;
+      state.bodyweight = weighIns.sort((a, b) => a.date.localeCompare(b.date));
+      state.sessionDates = (data.sessionDates && typeof data.sessionDates === 'object') ? data.sessionDates : {};
       const days = programme.map(d => d.day);
       if (!days.includes(state.currentDay)) state.currentDay = days[0];
       state.openEditDay = null; state.renamingDay = null; state.openNotes = {};
