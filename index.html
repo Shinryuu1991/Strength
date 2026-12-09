@@ -44,8 +44,9 @@
 
     <div style="padding:.75rem 1.5rem 0">
       <div class="view-toggle" id="mainViewToggle">
-        <div class="vt-btn active" onclick="switchView('log')">Session Log</div>
-        <div class="vt-btn" onclick="switchView('progress')">Progress</div>
+        <div class="vt-btn active" data-view="log" onclick="switchView('log')">Session Log</div>
+        <div class="vt-btn" data-view="progress" onclick="switchView('progress')">Progress</div>
+        <div class="vt-btn" data-view="body" onclick="switchView('body')">Body</div>
       </div>
     </div>
 
@@ -75,6 +76,29 @@
       <div class="divider"></div>
       <div class="section-label">Personal records</div>
       <div class="pr-list" id="prList"></div>
+    </div>
+
+    <!-- BODY VIEW -->
+    <div class="view" id="view-body">
+      <div class="bw-entry">
+        <div class="bw-entry-row">
+          <label class="bw-field"><span>Date</span><input type="date" id="bwDate"></label>
+          <label class="bw-field"><span>Weight kg</span><input type="number" id="bwKg" inputmode="decimal" step="0.1" min="0" placeholder="—"></label>
+          <label class="bw-field"><span>Waist cm</span><input type="number" id="bwWaist" inputmode="decimal" step="0.5" min="0" placeholder="opt."></label>
+        </div>
+        <button class="import-btn bw-save" onclick="saveBodyEntry()">Save weigh-in</button>
+        <div class="import-note">Morning, after the toilet, before food. Same date again overwrites that day.</div>
+      </div>
+      <div class="stats-grid" id="bwStats"></div>
+      <div id="bwAdvice" class="bw-advice" style="display:none"></div>
+      <div class="divider"></div>
+      <div class="section-label">Weight · 7-day average</div>
+      <div class="chart-wrap">
+        <div style="position:relative;width:100%;height:240px"><canvas id="bwChart"></canvas></div>
+      </div>
+      <div class="divider"></div>
+      <div class="section-label">Log</div>
+      <div class="pr-list" id="bwList"></div>
     </div>
 
     <!-- EDIT VIEW -->
