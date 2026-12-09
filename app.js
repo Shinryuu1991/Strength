@@ -198,18 +198,18 @@ function renderLogView() {
       + '<div class="exercise-name-row">'
         + '<div class="exercise-name">' + escapeHtml(ex.name) + '</div>'
         + '<div style="display:flex;align-items:center;gap:6px">'
-          + '<select class="feel-select-ex" data-ex="' + ei + '" onchange="handleFeelEx(this)" style="font-family:var(--fm);font-size:12px;padding:3px 6px;border:0.5px solid var(--border);border-radius:20px;background:var(--bg2);color:var(--text2)">'
+          + '<select class="feel-select-ex" data-ex="' + ei + '" onchange="handleFeelEx(this)">'
             + '<option value="">feel —</option>'
             + ['E — Easy','M — Moderate','H — Hard','F — Failed'].map(o => '<option value="' + o[0] + '"' + (feelVal === o[0] ? ' selected' : '') + '>' + o + '</option>').join('')
           + '</select>'
         + '</div>'
       + '</div>'
-      + '<div style="display:flex;align-items:center;gap:6px;padding:0 14px 8px">'
+      + '<div style="display:flex;align-items:center;gap:8px;padding:0 14px 6px;min-height:24px">'
         + '<div class="target-badge">' + escapeHtml(ex.target) + '</div>'
         + '<div id="statusbadge-' + ei + '">' + statusBadgeHtml(ex, exSets, key) + '</div>'
       + '</div>'
       + '<div class="set-grid" style="grid-template-columns:1.2fr ' + Array(setsToShow).fill('1fr').join(' ') + '">' + grid + '</div>'
-      + '<div style="padding:0 14px 10px">'
+      + '<div style="padding:0 14px 14px">'
         + '<button class="notes-btn' + (savedNote ? ' notes-btn-active' : '') + '" onclick="toggleNote(' + ei + ')">'
           + (savedNote ? '✎ Edit note' : '+ Add note')
         + '</button>'
@@ -374,6 +374,14 @@ function renderProgressView() {
   buildPRList(prs);
 }
 
+// Chart colours follow the Iron theme.
+const CHART = { accent: '#E8A33D', fill: 'rgba(232,163,61,0.10)', muted: 'rgba(237,234,228,0.35)', grid: 'rgba(255,255,255,0.06)', text: '#8A857C', font: 'Barlow Condensed' };
+if (typeof Chart !== 'undefined') {
+  Chart.defaults.color = CHART.text;
+  Chart.defaults.font.family = CHART.font;
+  Chart.defaults.font.size = 13;
+}
+
 let chartInst = null;
 function buildProgressChart() {
   const lift = state.currentLift;
@@ -402,9 +410,9 @@ function buildProgressChart() {
       labels,
       datasets: [{
         label: lift, data,
-        borderColor: '#1D9E75',
-        backgroundColor: 'rgba(29,158,117,0.08)',
-        pointBackgroundColor: data.map(function(v){return v ? '#1D9E75' : 'transparent';}),
+        borderColor: CHART.accent,
+        backgroundColor: CHART.fill,
+        pointBackgroundColor: data.map(function(v){return v ? CHART.accent : 'transparent';}),
         pointRadius: data.map(function(v){return v ? 5 : 0;}), tension: .3, fill: true, spanGaps: true,
       }]
     },
@@ -415,8 +423,8 @@ function buildProgressChart() {
         tooltip: { callbacks: { label: ctx => ctx.parsed.y !== null ? ctx.parsed.y + 'kg' : 'No data' } }
       },
       scales: {
-        x: { ticks: { font: { family: 'DM Mono', size: 11 }, maxRotation: 0, autoSkip: true }, grid: { display: false } },
-        y: { ticks: { font: { family: 'DM Mono', size: 11 }, callback: v => v + 'kg' }, grid: { color: 'rgba(128,128,128,0.1)' } }
+        x: { ticks: { font: { family: CHART.font, size: 13 }, maxRotation: 0, autoSkip: true }, grid: { display: false } },
+        y: { ticks: { font: { family: CHART.font, size: 13 }, callback: v => v + 'kg' }, grid: { color: CHART.grid } }
       }
     }
   });
@@ -425,7 +433,7 @@ function buildProgressChart() {
 function buildPRList(prs) {
   const el = document.getElementById('prList');
   if (!Object.keys(prs).length) {
-    el.innerHTML = '<div style="padding:1rem 0;font-family:\'DM Mono\',monospace;font-size:13px;color:var(--text2)">No PRs yet — start logging sessions.</div>';
+    el.innerHTML = '<div style="padding:1rem 0;font-size:13px;color:var(--text2)">No PRs yet — start logging sessions.</div>';
     return;
   }
   el.innerHTML = Object.entries(prs).map(([lift, kg]) => {
@@ -811,7 +819,7 @@ function renderBodyView() {
   if (!st) {
     statsEl.innerHTML = '';
     adviceEl.style.display = 'none';
-    listEl.innerHTML = '<div style="padding:1rem 0;font-family:var(--fm);font-size:13px;color:var(--text2)">No weigh-ins yet. Log one each morning.</div>';
+    listEl.innerHTML = '<div style="padding:1rem 0;font-size:13px;color:var(--text2)">No weigh-ins yet. Log one each morning.</div>';
     buildBodyChart();
     return;
   }
@@ -871,19 +879,19 @@ function buildBodyChart() {
     data: {
       labels,
       datasets: [
-        { label: 'Daily', data: daily, showLine: false, pointRadius: 3, pointBackgroundColor: 'rgba(128,128,128,0.55)', borderColor: 'transparent' },
-        { label: '7-day avg', data: trend, borderColor: '#1D9E75', backgroundColor: 'transparent', pointRadius: 0, borderWidth: 2.5, tension: .3, spanGaps: true },
+        { label: 'Daily', data: daily, showLine: false, pointRadius: 3, pointBackgroundColor: CHART.muted, borderColor: 'transparent' },
+        { label: '7-day avg', data: trend, borderColor: CHART.accent, backgroundColor: 'transparent', pointRadius: 0, borderWidth: 2.5, tension: .3, spanGaps: true },
       ]
     },
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: {
-        legend: { display: true, labels: { font: { family: 'DM Mono', size: 11 }, boxWidth: 10 } },
+        legend: { display: true, labels: { font: { family: CHART.font, size: 13 }, boxWidth: 10 } },
         tooltip: { callbacks: { label: ctx => ctx.parsed.y !== null ? ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(1) + 'kg' : '' } }
       },
       scales: {
-        x: { ticks: { font: { family: 'DM Mono', size: 11 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 6 }, grid: { display: false } },
-        y: { ticks: { font: { family: 'DM Mono', size: 11 }, callback: v => v + 'kg' }, grid: { color: 'rgba(128,128,128,0.1)' } }
+        x: { ticks: { font: { family: CHART.font, size: 13 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 6 }, grid: { display: false } },
+        y: { ticks: { font: { family: CHART.font, size: 13 }, callback: v => v + 'kg' }, grid: { color: CHART.grid } }
       }
     }
   });
