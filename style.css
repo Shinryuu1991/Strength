@@ -856,3 +856,13 @@ html, body {
 }
 .import-btn.secondary { color: var(--accent); background: none; border: 0.5px solid var(--accent); }
 .import-note { font-size: 11px; color: var(--text2); margin-top: 10px; line-height: 1.4; }
+
+/* ── SET GRID (per-set kg + reps) ── */
+.set-grid { display: grid; gap: 6px 8px; padding: 0 14px 10px; align-items: end; }
+.set-label {
+  font-family: var(--fm); font-size: 10px; color: var(--text2);
+  text-transform: uppercase; letter-spacing: .06em; text-align: center;
+}
+.set-label-fail { color: var(--danger); }
+.set-input.kg-all { border-style: dashed; }
+#cycleOptions { max-height: 240px; overflow-y: auto; }

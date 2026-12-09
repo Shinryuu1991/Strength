@@ -1,4 +1,4 @@
-const CACHE = 'ironlog-v1';
+const CACHE = 'ironlog-v2';
 const ASSETS = [
   '/Strength/',
   '/Strength/index.html',

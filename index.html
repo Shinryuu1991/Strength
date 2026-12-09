@@ -26,10 +26,7 @@
           <div class="cycle-btn" id="cycleBtn" onclick="toggleDropdown('cycle',event)">C1</div>
           <div class="cw-dropdown" id="cycleDropdown">
             <div class="cw-dropdown-label">Cycle</div>
-            <div class="cw-option" onclick="setCycle(1,event)">Cycle 1</div>
-            <div class="cw-option" onclick="setCycle(2,event)">Cycle 2</div>
-            <div class="cw-option" onclick="setCycle(3,event)">Cycle 3</div>
-            <div class="cw-option" onclick="setCycle(4,event)">Cycle 4</div>
+            <div id="cycleOptions"></div>
           </div>
         </div>
         <div style="position:relative">
@@ -103,6 +100,13 @@
           <button class="import-btn secondary" onclick="exportProgramme()">Copy current</button>
         </div>
         <div class="import-note">Importing replaces the plan only. Logged sets and PRs are kept and follow exercise names.</div>
+        <div class="import-label">Full backup (plan + every logged set)</div>
+        <div class="import-row">
+          <button class="import-btn" onclick="backupAll()">Back up all data</button>
+          <button class="import-btn secondary" onclick="document.getElementById('restoreFile').click()">Restore backup</button>
+          <input type="file" id="restoreFile" accept="application/json,.json" style="display:none" onchange="restoreFromFile(this)">
+        </div>
+        <div class="import-note" id="lastBackupNote"></div>
       </div>
     </div>
   </div>

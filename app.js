@@ -57,8 +57,19 @@ function loadState() {
 }
 
 function saveState() {
+  clearTimeout(saveTimer);
   try { localStorage.setItem('ironlog_v2', JSON.stringify(state)); } catch(e) {}
 }
+
+// Autosave: inputs call this so nothing is lost if the app is closed mid-session.
+let saveTimer = null;
+function queueSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveState, 400);
+}
+// Flush any pending save when the app is backgrounded or closed.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveState(); });
+window.addEventListener('pagehide', saveState);
 
 /* ── HELPERS ── */
 function getWeekKey() { return `C${state.cycle}W${state.week}`; }
@@ -89,9 +100,39 @@ function buildDayTabs() {
 }
 
 /* ── LOG VIEW ── */
+// Minimum reps for a set to pass, read from the first number after the "x":
+// "3x5" → 5, "3x10-12" → 10, "3x8/side" → 8, "3x5 wave" → 5, "3xRIR2" → null (no check).
 function parseRepTarget(target) {
-  const m = target.match(/\d+$/);
-  return m ? parseInt(m[0]) : null;
+  const m = String(target || '').match(/x\s*(\d+)/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+function maxKg(exSets) {
+  let best = null;
+  (exSets || []).forEach(s => {
+    if (s && s.kg !== undefined && s.kg !== '') { const v = parseFloat(s.kg); if (!isNaN(v) && (best === null || v > best)) best = v; }
+  });
+  return best;
+}
+
+// Status badge for one exercise: fail, then PR, then pass. A PR means beating the best
+// from every *other* session, so matching your old best doesn't re-award it.
+function statusBadgeHtml(ex, exSets, sessionKey) {
+  const repTarget = parseRepTarget(ex.target);
+  const top = maxKg(exSets);
+  const prev = computePRs(sessionKey)[ex.name];
+  const isPR = top !== null && top > 0 && (prev === undefined || top > prev);
+  const logged = s => s && s.reps !== undefined && s.reps !== '';
+  const anyLogged = exSets.some(logged);
+  const anyFail = repTarget !== null && exSets.some(s => logged(s) && parseInt(s.reps, 10) < repTarget);
+  if (anyFail) return '<div class="fail-badge">fail</div>';   // missed reps outrank a heavier weight
+  if (isPR && anyLogged) return '<div class="pr-star">★ PR</div>';
+  if (anyLogged) return '<div class="pass-badge">pass</div>';
+  return '';
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function getExerciseData(key, exName) {
@@ -115,157 +156,129 @@ function renderLogView() {
 
   const key = getSessionKey(dayObj.day);
   const saved = state.logData[key] || {};
-  const prs = computePRs();
   let html = '';
   let lastType = null;
+  const lbl = (txt, extra) => '<div class="set-label"' + (extra || '') + '>' + txt + '</div>';
 
   dayObj.exercises.forEach((ex, ei) => {
     if (ex.type !== lastType) {
       html += '<div class="section-label" style="padding-top:' + (lastType ? '.75rem' : '0') + '">' + (ex.type === 'compound' ? 'Compound' : 'Isolation / Core') + '</div>';
       lastType = ex.type;
     }
-    const setsToShow = isDeload ? Math.min(2, ex.sets) : ex.sets;
+    const setsToShow = setsFor(ex);
     const exSets = saved[ex.name] || [];
-    const kg = (exSets[0] && exSets[0].kg) || '';
-    const feelVal = (exSets.find(function(s) { return s && s.feel; }) || {}).feel || '';
+    const feelVal = (exSets.find(s => s && s.feel) || {}).feel || '';
     const repTarget = parseRepTarget(ex.target);
-    const isPR = prs[ex.name] && kg && parseFloat(kg) >= prs[ex.name];
-
-    // pass/fail: any set with logged reps below target
-    const anyLogged = exSets.some(function(s) { return s && s.reps !== undefined && s.reps !== ''; });
-    const anyFail = repTarget !== null && exSets.some(function(s) { return s && s.reps !== '' && s.reps !== undefined && parseInt(s.reps) < repTarget; });
-    const allPass = anyLogged && !anyFail;
-
-    const statusBadge = anyFail
-      ? '<div class="fail-badge">fail</div>'
-      : allPass
-        ? '<div class="pass-badge">pass</div>'
-        : '';
-
     const savedNote = (saved['__notes__'] && saved['__notes__'][ex.name]) || '';
-    const noteOpen = state.openNotes && state.openNotes[getSessionKey(dayObj.day) + '_' + ei];
+    const noteOpen = state.openNotes && state.openNotes[key + '_' + ei];
 
-    // build per-set rep inputs
-    let repInputs = '';
+    // "All sets" kg shows a value only when every shown set has the same weight.
+    const shownKgs = [];
+    for (let s = 0; s < setsToShow; s++) shownKgs.push((exSets[s] && exSets[s].kg) || '');
+    const allKg = shownKgs.every(v => v === shownKgs[0]) ? shownKgs[0] : '';
+
+    // Grid: row 1 labels, row 2 kg, row 3 reps. First column = "all sets" weight.
+    let grid = lbl('all sets');
+    for (let s = 0; s < setsToShow; s++) grid += lbl('S' + (s + 1), ' id="setlbl-' + ei + '-' + s + '"');
+    grid += '<input class="set-input kg-all" type="number" inputmode="decimal" min="0" step="0.5" placeholder="kg" value="' + escapeHtml(allKg) + '" data-ex="' + ei + '" oninput="handleKgAll(this)">';
     for (let s = 0; s < setsToShow; s++) {
-      const sv = exSets[s] || {};
-      const repVal = sv.reps || '';
-      const setFailed = repTarget !== null && repVal !== '' && parseInt(repVal) < repTarget;
-      repInputs += '<div>'
-        + '<div style="font-family:var(--fm);font-size:10px;color:' + (setFailed ? 'var(--danger)' : 'var(--text2)') + ';text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px;text-align:center">S' + (s+1) + '</div>'
-        + '<input class="set-input' + (setFailed ? ' set-fail' : '') + '" type="number" inputmode="numeric" min="0" step="1" placeholder="—" value="' + repVal + '" data-ex="' + ei + '" data-set="' + s + '" data-field="reps" oninput="handleRepInput(this)">'
-      + '</div>';
+      grid += '<input class="set-input kg-set" type="number" inputmode="decimal" min="0" step="0.5" placeholder="kg" value="' + escapeHtml(shownKgs[s]) + '" data-ex="' + ei + '" data-set="' + s + '" oninput="handleSetKg(this)">';
+    }
+    grid += lbl('reps', ' style="align-self:center"');
+    for (let s = 0; s < setsToShow; s++) {
+      const repVal = (exSets[s] && exSets[s].reps) || '';
+      const setFailed = repTarget !== null && repVal !== '' && parseInt(repVal, 10) < repTarget;
+      grid += '<input class="set-input' + (setFailed ? ' set-fail' : '') + '" type="number" inputmode="numeric" min="0" step="1" placeholder="—" value="' + escapeHtml(repVal) + '" data-ex="' + ei + '" data-set="' + s + '" oninput="handleRepInput(this)">';
     }
 
     html += '<div class="exercise-card ' + ex.type + '" id="excard-' + ei + '">'
       + '<div class="exercise-name-row">'
-        + '<div class="exercise-name">' + ex.name + '</div>'
+        + '<div class="exercise-name">' + escapeHtml(ex.name) + '</div>'
         + '<div style="display:flex;align-items:center;gap:6px">'
           + '<select class="feel-select-ex" data-ex="' + ei + '" onchange="handleFeelEx(this)" style="font-family:var(--fm);font-size:12px;padding:3px 6px;border:0.5px solid var(--border);border-radius:20px;background:var(--bg2);color:var(--text2)">'
             + '<option value="">feel —</option>'
-            + '<option value="E"' + (feelVal==='E'?' selected':'') + '>E — Easy</option>'
-            + '<option value="M"' + (feelVal==='M'?' selected':'') + '>M — Moderate</option>'
-            + '<option value="H"' + (feelVal==='H'?' selected':'') + '>H — Hard</option>'
-            + '<option value="F"' + (feelVal==='F'?' selected':'') + '>F — Failed</option>'
+            + ['E — Easy','M — Moderate','H — Hard','F — Failed'].map(o => '<option value="' + o[0] + '"' + (feelVal === o[0] ? ' selected' : '') + '>' + o + '</option>').join('')
           + '</select>'
         + '</div>'
       + '</div>'
       + '<div style="display:flex;align-items:center;gap:6px;padding:0 14px 8px">'
-        + '<div class="target-badge">' + ex.target + '</div>'
-        + '<div id="statusbadge-' + ei + '">' + (isPR ? '<div class="pr-star">★ PR</div>' : statusBadge) + '</div>'
+        + '<div class="target-badge">' + escapeHtml(ex.target) + '</div>'
+        + '<div id="statusbadge-' + ei + '">' + statusBadgeHtml(ex, exSets, key) + '</div>'
       + '</div>'
-      + '<div style="display:grid;grid-template-columns:1.2fr ' + Array(setsToShow).fill('1fr').join(' ') + ';gap:8px;padding:0 14px 10px;align-items:end">'
-        + '<div>'
-          + '<div style="font-family:var(--fm);font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px;text-align:center">kg</div>'
-          + '<input class="set-input" type="number" inputmode="decimal" min="0" step="0.5" placeholder="—" value="' + kg + '" data-ex="' + ei + '" data-field="kg" oninput="handleKgInput(this)">'
-        + '</div>'
-        + repInputs
-      + '</div>'
+      + '<div class="set-grid" style="grid-template-columns:1.2fr ' + Array(setsToShow).fill('1fr').join(' ') + '">' + grid + '</div>'
       + '<div style="padding:0 14px 10px">'
         + '<button class="notes-btn' + (savedNote ? ' notes-btn-active' : '') + '" onclick="toggleNote(' + ei + ')">'
           + (savedNote ? '✎ Edit note' : '+ Add note')
         + '</button>'
-        + (noteOpen ? '<textarea class="note-input" data-ex="' + ei + '" placeholder="How did this go? Form cues, observations…" oninput="handleNote(this)">' + savedNote + '</textarea>' : '')
+        + (noteOpen ? '<textarea class="note-input" data-ex="' + ei + '" placeholder="How did this go? Form cues, observations…" oninput="handleNote(this)">' + escapeHtml(savedNote) + '</textarea>' : '')
       + '</div>'
     + '</div>';
   });
   document.getElementById('exerciseArea').innerHTML = html;
 }
 
-function handleKgInput(el) {
+function setsFor(ex) { return state.week === 4 ? Math.min(2, ex.sets) : ex.sets; }
+
+// Returns {dayObj, key, ex, ei, sets} for an input element, creating storage as needed.
+function ctxFor(el) {
   const dayObj = state.programme.find(d => d.day === state.currentDay);
-  if (!dayObj) return;
+  if (!dayObj) return null;
   const key = getSessionKey(dayObj.day);
-  if (!state.logData[key]) state.logData[key] = {};
-  const ei = parseInt(el.dataset.ex);
+  const ei = parseInt(el.dataset.ex, 10);
   const ex = dayObj.exercises[ei];
-  const isDeload = state.week === 4;
-  const setsToShow = isDeload ? Math.min(2, ex.sets) : ex.sets;
-  if (!state.logData[key][ex.name]) state.logData[key][ex.name] = [];
-  for (let s = 0; s < setsToShow; s++) {
-    if (!state.logData[key][ex.name][s]) state.logData[key][ex.name][s] = {};
-    state.logData[key][ex.name][s].kg = el.value;
-  }
-  updateStatusBadge(ei, ex, state.logData[key][ex.name]);
+  if (!ex) return null;
+  if (!state.logData[key]) state.logData[key] = {};
+  if (!Array.isArray(state.logData[key][ex.name])) state.logData[key][ex.name] = [];
+  return { key, ex, ei, sets: state.logData[key][ex.name] };
+}
+
+function setAt(sets, s) { if (!sets[s]) sets[s] = {}; return sets[s]; }
+
+function refreshBadge(c) {
+  const slot = document.getElementById('statusbadge-' + c.ei);
+  if (slot) slot.innerHTML = statusBadgeHtml(c.ex, c.sets, c.key);
+}
+
+// Weight for every set at once (straight sets). Per-set boxes update to match.
+function handleKgAll(el) {
+  const c = ctxFor(el); if (!c) return;
+  const n = setsFor(c.ex);
+  for (let s = 0; s < n; s++) setAt(c.sets, s).kg = el.value;
+  document.querySelectorAll('.kg-set[data-ex="' + c.ei + '"]').forEach(inp => { inp.value = el.value; });
+  refreshBadge(c); queueSave();
+}
+
+// Weight for one set (wave loading, ramping, back-off sets).
+function handleSetKg(el) {
+  const c = ctxFor(el); if (!c) return;
+  setAt(c.sets, parseInt(el.dataset.set, 10)).kg = el.value;
+  const vals = Array.from(document.querySelectorAll('.kg-set[data-ex="' + c.ei + '"]')).map(i => i.value);
+  const all = document.querySelector('.kg-all[data-ex="' + c.ei + '"]');
+  if (all) all.value = vals.every(v => v === vals[0]) ? vals[0] : '';
+  refreshBadge(c); queueSave();
 }
 
 function handleRepInput(el) {
-  const dayObj = state.programme.find(d => d.day === state.currentDay);
-  if (!dayObj) return;
-  const key = getSessionKey(dayObj.day);
-  if (!state.logData[key]) state.logData[key] = {};
-  const ei = parseInt(el.dataset.ex);
-  const s = parseInt(el.dataset.set);
-  const ex = dayObj.exercises[ei];
-  if (!state.logData[key][ex.name]) state.logData[key][ex.name] = [];
-  if (!state.logData[key][ex.name][s]) state.logData[key][ex.name][s] = {};
-  state.logData[key][ex.name][s].reps = el.value;
-  // colour this input red if failed
-  const repTarget = parseRepTarget(ex.target);
-  const setFailed = repTarget !== null && el.value !== '' && parseInt(el.value) < repTarget;
+  const c = ctxFor(el); if (!c) return;
+  const s = parseInt(el.dataset.set, 10);
+  setAt(c.sets, s).reps = el.value;
+  const repTarget = parseRepTarget(c.ex.target);
+  const setFailed = repTarget !== null && el.value !== '' && parseInt(el.value, 10) < repTarget;
   el.classList.toggle('set-fail', setFailed);
-  el.previousElementSibling && (el.previousElementSibling.style.color = setFailed ? 'var(--danger)' : 'var(--text2)');
-  updateStatusBadge(ei, ex, state.logData[key][ex.name]);
+  const label = document.getElementById('setlbl-' + c.ei + '-' + s);
+  if (label) label.classList.toggle('set-label-fail', setFailed);
+  refreshBadge(c); queueSave();
 }
 
-function updateStatusBadge(ei, ex, exSets) {
-  const repTarget = parseRepTarget(ex.target);
-  const kg = (exSets[0] && exSets[0].kg) || '';
-  const prs = computePRs();
-  const isPR = prs[ex.name] && kg && parseFloat(kg) >= prs[ex.name];
-  const anyLogged = exSets.some(function(s) { return s && s.reps !== undefined && s.reps !== ''; });
-  const anyFail = repTarget !== null && exSets.some(function(s) { return s && s.reps !== '' && s.reps !== undefined && parseInt(s.reps) < repTarget; });
-  const allPass = anyLogged && !anyFail;
-  const slot = document.getElementById('statusbadge-' + ei);
-  if (!slot) return;
-  if (isPR) {
-    slot.innerHTML = '<div class="pr-star">★ PR</div>';
-  } else if (anyFail) {
-    slot.innerHTML = '<div class="fail-badge">fail</div>';
-  } else if (allPass) {
-    slot.innerHTML = '<div class="pass-badge">pass</div>';
-  } else {
-    slot.innerHTML = '';
-  }
-}
 function handleFeelEx(el) {
-  const dayObj = state.programme.find(d => d.day === state.currentDay);
-  if (!dayObj) return;
-  const key = getSessionKey(dayObj.day);
-  if (!state.logData[key]) state.logData[key] = {};
-  const ei = parseInt(el.dataset.ex);
-  const ex = dayObj.exercises[ei];
-  const setsToShow = state.week === 4 ? Math.min(2, ex.sets) : ex.sets;
-  if (!state.logData[key][ex.name]) state.logData[key][ex.name] = [];
-  for (let s = 0; s < setsToShow; s++) {
-    if (!state.logData[key][ex.name][s]) state.logData[key][ex.name][s] = {};
-    state.logData[key][ex.name][s].feel = el.value;
-  }
+  const c = ctxFor(el); if (!c) return;
+  const n = setsFor(c.ex);
+  for (let s = 0; s < n; s++) setAt(c.sets, s).feel = el.value;
+  queueSave();
 }
 
 function toggleNote(ei) {
-  const sessionKey = getSessionKey(state.currentDay);
-  const noteKey = sessionKey + '_' + ei;
+  const noteKey = getSessionKey(state.currentDay) + '_' + ei;
   if (!state.openNotes) state.openNotes = {};
   state.openNotes[noteKey] = !state.openNotes[noteKey];
   renderLogView();
@@ -275,34 +288,42 @@ function handleNote(el) {
   const dayObj = state.programme.find(d => d.day === state.currentDay);
   if (!dayObj) return;
   const key = getSessionKey(dayObj.day);
-  const ei = parseInt(el.dataset.ex);
-  const ex = dayObj.exercises[ei];
+  const ex = dayObj.exercises[parseInt(el.dataset.ex, 10)];
+  if (!ex) return;
   if (!state.logData[key]) state.logData[key] = {};
   if (!state.logData[key]['__notes__']) state.logData[key]['__notes__'] = {};
   state.logData[key]['__notes__'][ex.name] = el.value;
+  queueSave();
 }
 
-function saveSession() { saveState(); showToast('Session logged — ' + getWeekKey()); }
+function saveSession() { saveState(); showToast('Session saved — ' + getWeekKey()); }
 
 /* ── PR COMPUTATION ── */
-function computePRs() {
-  const prs = {};
-  Object.values(state.logData).forEach(session => {
+// Iterates logged sets, skipping the notes entry (an object, not a list of sets).
+function forEachLoggedSet(fn, excludeKey) {
+  Object.entries(state.logData).forEach(([key, session]) => {
+    if (key === excludeKey || !session) return;
     Object.entries(session).forEach(([exName, sets]) => {
-      sets.forEach(s => {
-        if (s && s.kg) {
-          const v = parseFloat(s.kg);
-          if (!prs[exName] || v > prs[exName]) prs[exName] = v;
-        }
-      });
+      if (exName === '__notes__' || !Array.isArray(sets)) return;
+      sets.forEach(s => fn(key, exName, s));
     });
   });
+}
+
+function computePRs(excludeKey) {
+  const prs = {};
+  forEachLoggedSet((key, exName, s) => {
+    if (s && s.kg !== undefined && s.kg !== '') {
+      const v = parseFloat(s.kg);
+      if (!isNaN(v) && (prs[exName] === undefined || v > prs[exName])) prs[exName] = v;
+    }
+  }, excludeKey);
   return prs;
 }
 
 function findPRWeek(lift, prKg) {
   for (const [key, session] of Object.entries(state.logData)) {
-    if (session[lift]) {
+    if (Array.isArray(session[lift])) {
       for (const s of session[lift]) {
         if (s && parseFloat(s.kg) === prKg) return key.split('_')[1] || key;
       }
@@ -353,8 +374,8 @@ function buildProgressChart() {
       labels.push(label);
       let best = null;
       Object.entries(state.logData).forEach(([key, session]) => {
-        if (key.includes(label)) {
-          if (session[lift]) session[lift].forEach(s => {
+        if (key.endsWith('_' + label)) {
+          if (Array.isArray(session[lift])) session[lift].forEach(s => {
             if (s && s.kg) { const v = parseFloat(s.kg); if (best === null || v > best) best = v; }
           });
         }
@@ -441,6 +462,7 @@ function closeEditView() {
 /* ── EDIT VIEW ── */
 function renderEditView() {
   renderPresetOptions();
+  renderBackupNote();
   const container = document.getElementById('editDayList');
   container.innerHTML = '';
   state.programme.forEach((dayObj, di) => {
@@ -689,14 +711,91 @@ function fallbackCopy(text, done) {
   try { document.execCommand('copy'); done(); } catch (e) { showToast('Select the text and copy it'); }
 }
 
+/* ── FULL BACKUP / RESTORE ── */
+const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift'];
+
+function backupAll() {
+  const payload = { app: 'ironlog', version: 2, exportedAt: new Date().toISOString() };
+  BACKUP_FIELDS.forEach(f => { payload[f] = state[f]; });
+  const json = JSON.stringify(payload, null, 2);
+  const name = 'ironlog-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+  const markDone = () => {
+    state.lastBackup = payload.exportedAt; saveState(); renderBackupNote();
+    showToast('Backup saved');
+  };
+  const file = typeof File === 'function' ? new File([json], name, { type: 'application/json' }) : null;
+  // On phones, the share sheet is the reliable way to put a file in Files / Drive.
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'Iron Log backup' }).then(markDone).catch(err => {
+      if (err && err.name === 'AbortError') return;   // user closed the share sheet
+      downloadFile(json, name); markDone();
+    });
+  } else { downloadFile(json, name); markDone(); }
+}
+
+function downloadFile(text, name) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function restoreFromFile(input) {
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    let data;
+    try { data = JSON.parse(reader.result); } catch (e) { showToast('Not a valid backup file'); return; }
+    try {
+      if (!data || data.app !== 'ironlog' || typeof data.logData !== 'object' || !data.logData) throw new Error('Not an Iron Log backup');
+      const programme = validateProgramme(data.programme);
+      const sessions = Object.keys(data.logData).length;
+      const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'unknown date';
+      if (!window.confirm('Restore backup from ' + when + '?\n\n' + programme.length + ' training days, ' + sessions + ' logged sessions.\n\nThis REPLACES everything currently in Iron Log on this device.')) return;
+      state.programme = programme;
+      state.logData = data.logData;
+      state.cycle = parseInt(data.cycle, 10) || 1;
+      state.week = Math.min(4, Math.max(1, parseInt(data.week, 10) || 1));
+      if (typeof data.currentLift === 'string') state.currentLift = data.currentLift;
+      const days = programme.map(d => d.day);
+      if (!days.includes(state.currentDay)) state.currentDay = days[0];
+      state.openEditDay = null; state.renamingDay = null; state.openNotes = {};
+      saveState();
+      updateCycleButtons(); buildDayTabs(); renderEditView();
+      showToast('Backup restored');
+    } catch (e) { showToast(e.message); }
+  };
+  reader.readAsText(f);
+}
+
+function renderBackupNote() {
+  const el = document.getElementById('lastBackupNote');
+  if (!el) return;
+  if (!state.lastBackup) { el.textContent = 'No backup yet. Your logs only exist on this device.'; return; }
+  const days = Math.floor((Date.now() - new Date(state.lastBackup)) / 86400000);
+  el.textContent = 'Last backup: ' + (days <= 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago') + '.';
+}
+
 /* ── CYCLE / WEEK DROPDOWNS ── */
 function updateCycleButtons() {
   document.getElementById('cycleBtn').textContent = 'C' + state.cycle;
   document.getElementById('weekBtn').textContent = 'W' + state.week;
-  // mark selected options
-  document.querySelectorAll('#cycleDropdown .cw-option').forEach(function(el, i) {
-    el.classList.toggle('selected', i + 1 === state.cycle);
-  });
+  // Cycle list grows: always offers every cycle with data, the current one, and the next.
+  let highest = state.cycle;
+  Object.keys(state.logData).forEach(k => { const m = k.match(/_C(\d+)W\d+$/); if (m) highest = Math.max(highest, parseInt(m[1], 10)); });
+  const count = Math.max(4, highest + 1);
+  const box = document.getElementById('cycleOptions');
+  box.innerHTML = '';
+  for (let c = count; c >= 1; c--) {   // newest first so the next cycle is at the top
+    const opt = document.createElement('div');
+    opt.className = 'cw-option' + (c === state.cycle ? ' selected' : '');
+    opt.textContent = 'Cycle ' + c;
+    opt.onclick = (ev) => setCycle(c, ev);
+    box.appendChild(opt);
+  }
   document.querySelectorAll('#weekDropdown .cw-option').forEach(function(el, i) {
     el.classList.toggle('selected', i + 1 === state.week);
   });
