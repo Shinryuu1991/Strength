@@ -88,6 +88,22 @@
       </div>
       <div class="edit-day-list" id="editDayList"></div>
       <button class="add-day-btn" onclick="addDay()">+ Add training day</button>
+
+      <div class="import-panel">
+        <div class="import-title">Import / export</div>
+        <div class="import-label">Preset</div>
+        <div class="import-row">
+          <select id="presetSelect" class="import-select"></select>
+          <button class="import-btn" onclick="loadPreset()">Load</button>
+        </div>
+        <div class="import-label">Paste programme JSON</div>
+        <textarea id="importText" class="import-text" rows="5" placeholder='[{"day":"Monday","label":"Push","exercises":[{"name":"Bench Press","target":"3x5","type":"compound","sets":3}]}]'></textarea>
+        <div class="import-row">
+          <button class="import-btn" onclick="importFromText()">Import</button>
+          <button class="import-btn secondary" onclick="exportProgramme()">Copy current</button>
+        </div>
+        <div class="import-note">Importing replaces the plan only. Logged sets and PRs are kept and follow exercise names.</div>
+      </div>
     </div>
   </div>
 

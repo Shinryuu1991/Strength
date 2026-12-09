@@ -812,3 +812,47 @@ html, body {
   pointer-events: none;
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ── IMPORT / EXPORT ── */
+.import-panel {
+  margin: 0 1rem 2rem;
+  padding: 14px 16px;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg2);
+}
+.import-title { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+.import-label {
+  font-family: var(--fm);
+  font-size: 11px;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin: 10px 0 6px;
+}
+.import-row { display: flex; gap: 8px; margin-top: 8px; }
+.import-row:first-of-type { margin-top: 0; }
+.import-select, .import-text {
+  font-family: var(--fm);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 0.5px solid var(--border2);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+.import-select { flex: 1; min-width: 0; }
+.import-text { width: 100%; resize: vertical; box-sizing: border-box; }
+.import-btn {
+  font-family: var(--fd);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: var(--radius);
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.import-btn.secondary { color: var(--accent); background: none; border: 0.5px solid var(--accent); }
+.import-note { font-size: 11px; color: var(--text2); margin-top: 10px; line-height: 1.4; }

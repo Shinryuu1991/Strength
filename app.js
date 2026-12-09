@@ -440,6 +440,7 @@ function closeEditView() {
 
 /* ── EDIT VIEW ── */
 function renderEditView() {
+  renderPresetOptions();
   const container = document.getElementById('editDayList');
   container.innerHTML = '';
   state.programme.forEach((dayObj, di) => {
@@ -566,6 +567,126 @@ function addDay() {
   state.renamingDay = state.programme.length - 1;
   renderEditView();
   setTimeout(() => { const el = document.getElementById('renameDay_' + (state.programme.length - 1)); if (el) { el.focus(); el.select(); } }, 50);
+}
+
+/* ── IMPORT / EXPORT ── */
+const PRESETS = {
+  'Cut — Dec 2026 (home, 3-day full body)': [
+    {day:'Monday',label:'Bench',exercises:[
+      {name:'Bench Press',target:'3x5 wave',type:'compound',sets:3},
+      {name:'Back Squat',target:'3x5',type:'compound',sets:3},
+      {name:'Chest-Supported DB Row',target:'3x10-12',type:'compound',sets:3},
+      {name:'Incline DB Curl',target:'3x10-12',type:'isolation',sets:3},
+      {name:'Band Face Pull',target:'3x15',type:'isolation',sets:3},
+    ]},
+    {day:'Wednesday',label:'Pull',exercises:[
+      {name:'Deadlift',target:'3x5',type:'compound',sets:3},
+      {name:'Landmine Press',target:'3x8/side',type:'compound',sets:3},
+      {name:'Pull-ups',target:'3xRIR2',type:'compound',sets:3},
+      {name:'DB Overhead Extension',target:'3x10-12',type:'isolation',sets:3},
+      {name:'Kettlebell Swings',target:'5x15',type:'compound',sets:5},
+    ]},
+    {day:'Friday',label:'Volume',exercises:[
+      {name:'Close-Grip Bench',target:'3x6-8',type:'compound',sets:3},
+      {name:'Back Squat (Light)',target:'3x8',type:'compound',sets:3},
+      {name:'Chest-Supported DB Row',target:'3x10-12',type:'compound',sets:3},
+      {name:'Incline DB Curl',target:'3x10-12',type:'isolation',sets:3},
+      {name:'Band Face Pull',target:'3x15',type:'isolation',sets:3},
+    ]},
+  ],
+  'Iron Log default (4-day split)': DEFAULT_PROGRAMME,
+};
+
+function renderPresetOptions() {
+  const sel = document.getElementById('presetSelect');
+  if (!sel || sel.options.length) return;
+  Object.keys(PRESETS).forEach(name => {
+    const o = document.createElement('option');
+    o.value = name; o.textContent = name;
+    sel.appendChild(o);
+  });
+}
+
+// Returns a cleaned programme, or throws an Error with a readable message.
+function validateProgramme(p) {
+  if (!Array.isArray(p) || !p.length) throw new Error('Expected a list of training days');
+  const seen = new Set();
+  return p.map((d, di) => {
+    if (!d || typeof d.day !== 'string' || !d.day.trim()) throw new Error('Day ' + (di + 1) + ' has no "day" name');
+    const day = d.day.trim();
+    if (seen.has(day)) throw new Error('"' + day + '" appears twice');
+    seen.add(day);
+    if (!Array.isArray(d.exercises) || !d.exercises.length) throw new Error(day + ' has no exercises');
+    return {
+      day,
+      label: (typeof d.label === 'string' && d.label.trim()) || day,
+      exercises: d.exercises.map((ex, ei) => {
+        if (!ex || typeof ex.name !== 'string' || !ex.name.trim()) throw new Error(day + ': exercise ' + (ei + 1) + ' has no name');
+        const sets = parseInt(ex.sets, 10);
+        return {
+          name: ex.name.trim(),
+          target: (ex.target != null ? String(ex.target) : '3x10'),
+          type: ex.type === 'isolation' ? 'isolation' : 'compound',
+          sets: sets >= 1 && sets <= 10 ? sets : 3,
+        };
+      }),
+    };
+  });
+}
+
+function applyProgramme(p, sourceName) {
+  const clean = validateProgramme(JSON.parse(JSON.stringify(p)));
+  if (!confirmReplace(clean, sourceName)) return;
+  state.programme = clean;
+  const today = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date().getDay()];
+  const days = clean.map(d => d.day);
+  state.currentDay = days.includes(today) ? today : days[0];
+  state.openEditDay = null;
+  state.renamingDay = null;
+  saveState();
+  renderEditView();
+  buildDayTabs();
+  showToast('Loaded ' + clean.length + '-day plan');
+}
+
+function confirmReplace(clean, sourceName) {
+  const summary = clean.map(d => d.day + ' — ' + d.label + ' (' + d.exercises.length + ')').join('\n');
+  return window.confirm('Replace your current plan with ' + sourceName + '?\n\n' + summary + '\n\nLogged sets are kept.');
+}
+
+function loadPreset() {
+  const name = document.getElementById('presetSelect').value;
+  if (!PRESETS[name]) return;
+  try { applyProgramme(PRESETS[name], '"' + name + '"'); }
+  catch (e) { showToast(e.message); }
+}
+
+function importFromText() {
+  const raw = document.getElementById('importText').value.trim();
+  if (!raw) { showToast('Paste some JSON first'); return; }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (e) { showToast('Not valid JSON'); return; }
+  // Accept either a bare programme array or {programme:[...]}
+  if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.programme)) parsed = parsed.programme;
+  try {
+    applyProgramme(parsed, 'the pasted plan');
+    document.getElementById('importText').value = '';
+  } catch (e) { showToast(e.message); }
+}
+
+function exportProgramme() {
+  const json = JSON.stringify(state.programme, null, 2);
+  const done = () => showToast('Plan copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(json).then(done, () => fallbackCopy(json, done));
+  } else fallbackCopy(json, done);
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.getElementById('importText');
+  ta.value = text;
+  ta.focus(); ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) { showToast('Select the text and copy it'); }
 }
 
 /* ── CYCLE / WEEK DROPDOWNS ── */
