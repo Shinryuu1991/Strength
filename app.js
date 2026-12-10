@@ -42,6 +42,10 @@ let state = {
   openNotes: {},
   bodyweight: [],      // [{date:'YYYY-MM-DD', kg:Number, waist:Number|null}]
   sessionDates: {},    // sessionKey -> 'YYYY-MM-DD' of first entry
+  sessionTimes: {},    // sessionKey -> {start, end, mins} for the burn estimate
+  manualKg: null,      // body weight used for burn when the Body tab is empty
+  steps: [],           // [{date:'YYYY-MM-DD', steps:Number}] daily totals from the phone
+  heightCm: 197,       // for stride length in the walking estimate
 };
 
 /* ── PERSISTENCE ── */
@@ -217,6 +221,7 @@ function renderLogView() {
       + '</div>'
     + '</div>';
   });
+  html += '<div id="burnCard">' + burnCardHtml(key) + '</div>';
   document.getElementById('exerciseArea').innerHTML = html;
 }
 
@@ -241,6 +246,7 @@ function setAt(sets, s) { if (!sets[s]) sets[s] = {}; return sets[s]; }
 function refreshBadge(c) {
   const slot = document.getElementById('statusbadge-' + c.ei);
   if (slot) slot.innerHTML = statusBadgeHtml(c.ex, c.sets, c.key);
+  refreshBurn();
 }
 
 // Weight for every set at once (straight sets). Per-set boxes update to match.
@@ -279,6 +285,7 @@ function handleFeelEx(el) {
   const n = setsFor(c.ex);
   for (let s = 0; s < n; s++) setAt(c.sets, s).feel = el.value;
   queueSave();
+  refreshBurn();
 }
 
 function toggleNote(ei) {
@@ -301,7 +308,92 @@ function handleNote(el) {
   queueSave();
 }
 
-function saveSession() { saveState(); showToast('Session saved — ' + getWeekKey()); }
+function saveSession() {
+  const key = getSessionKey(state.currentDay);
+  const t = state.sessionTimes && state.sessionTimes[key];
+  if (t && !t.end) t.end = Date.now();   // freeze the auto timer at the first Log Session tap
+  saveState();
+  refreshBurn();
+  const b = burnFor(key);
+  showToast('Session saved — ' + getWeekKey() + (b.kcal ? ' · ≈' + b.kcal + ' kcal' : ''));
+}
+
+/* ── SESSION BURN ESTIMATE ──
+   kcal ≈ MET × body weight (kg) × hours. Weight × reps alone is a few kcal of mechanical work;
+   nearly all the burn is time under effort, so duration, body weight and effort drive this.
+   MET values from the Compendium of Physical Activities (resistance training):
+   light 3.5, moderate 5.0, vigorous 6.0. */
+const FEEL_MET = { E: 3.5, M: 5.0, H: 6.0, F: 6.0 };
+
+function burnFor(key) {
+  const t = (state.sessionTimes && state.sessionTimes[key]) || {};
+  const autoMins = t.start ? Math.round(((t.end || Date.now()) - t.start) / 60000) : 0;
+  const manual = t.mins > 0;
+  const mins = manual ? t.mins : Math.min(autoMins, 180);
+  const bw = state.bodyweight && state.bodyweight.length ? state.bodyweight[state.bodyweight.length - 1].kg : state.manualKg;
+  const feels = [];
+  const session = state.logData[key] || {};
+  Object.entries(session).forEach(([n, sets]) => {
+    if (n === '__notes__' || !Array.isArray(sets)) return;
+    const f = (sets.find(x => x && x.feel) || {}).feel;
+    if (FEEL_MET[f]) feels.push(FEEL_MET[f]);
+  });
+  const met = feels.length ? feels.reduce((a, b) => a + b, 0) / feels.length : 5.0;
+  const usable = bw > 0 && mins >= 10;
+  const kcal = usable ? Math.round(met * bw * mins / 60 / 5) * 5 : 0;
+  return { mins, autoMins, manual, running: !!t.start && !t.end && !manual, bw, met, rated: feels.length, kcal };
+}
+
+function burnCardHtml(key) {
+  const b = burnFor(key);
+  const effort = b.met >= 5.75 ? 'Hard' : b.met >= 4.25 ? 'Moderate' : 'Easy';
+  let big, sub;
+  if (!b.bw) { big = '—'; sub = 'Add your weight below, or log a weigh-in on the Body tab.'; }
+  else if (b.mins < 10) { big = '—'; sub = b.running ? 'Timer is running. The estimate appears after 10 minutes.' : 'Enter how long the session took.'; }
+  else { big = '≈' + b.kcal; sub = 'kcal · range ' + Math.round(b.kcal * 0.8 / 10) * 10 + '–' + Math.round(b.kcal * 1.2 / 10) * 10; }
+  return '<div class="burn-card">'
+    + '<div class="burn-top"><div><div class="stat-label">Session burn · estimate</div><div class="burn-val">' + big + '</div><div class="stat-sub">' + sub + '</div></div></div>'
+    + '<div class="burn-fields">'
+      + '<label class="burn-field"><span>Minutes</span><input type="number" inputmode="numeric" min="0" max="300" value="' + (b.mins || '') + '" placeholder="—" onchange="setBurnMins(this.value)"><em>' + (b.manual ? 'set by you' : b.running ? 'timing…' : 'auto') + '</em></label>'
+      + '<label class="burn-field"><span>Body kg</span>' + (state.bodyweight && state.bodyweight.length
+          ? '<div class="burn-static">' + b.bw.toFixed(1) + '</div><em>from Body tab</em>'
+          : '<input type="number" inputmode="decimal" step="0.1" value="' + (state.manualKg || '') + '" placeholder="—" onchange="setManualKg(this.value)"><em>until you weigh in</em>') + '</label>'
+      + '<div class="burn-field"><span>Effort</span><div class="burn-static">' + effort + '</div><em>' + (b.rated ? 'from ' + b.rated + ' feel rating' + (b.rated > 1 ? 's' : '') : 'rate feel to refine') + '</em></div>'
+    + '</div>'
+    + '<div class="burn-note">Already built into your 2,500 kcal target. Track it, don\'t eat it back.</div>'
+  + '</div>';
+}
+
+function refreshBurn() {
+  const el = document.getElementById('burnCard');
+  if (!el || !state.currentDay) return;
+  const active = document.activeElement;
+  if (active && el.contains(active)) return;   // don't redraw under the user's thumb
+  el.innerHTML = burnCardHtml(getSessionKey(state.currentDay));
+}
+
+function setBurnMins(v) {
+  const key = getSessionKey(state.currentDay);
+  if (!state.sessionTimes) state.sessionTimes = {};
+  const t = state.sessionTimes[key] || (state.sessionTimes[key] = {});
+  const n = parseInt(v, 10);
+  if (n > 0) t.mins = Math.min(n, 300); else delete t.mins;
+  stampSession(key);
+  saveState();
+  document.activeElement && document.activeElement.blur();
+  refreshBurn();
+}
+
+function setManualKg(v) {
+  const n = parseFloat(v);
+  state.manualKg = n > 20 && n < 400 ? Math.round(n * 10) / 10 : null;
+  saveState();
+  document.activeElement && document.activeElement.blur();
+  refreshBurn();
+}
+
+// Keep the running timer's estimate fresh while the log is on screen.
+setInterval(() => { if (state.currentView === 'log' && !document.hidden) refreshBurn(); }, 30000);
 
 /* ── PR COMPUTATION ── */
 // Iterates logged sets, skipping the notes entry (an object, not a list of sets).
@@ -747,6 +839,8 @@ function fmtDate(str) {
 function stampSession(key) {
   if (!state.sessionDates) state.sessionDates = {};
   if (!state.sessionDates[key]) state.sessionDates[key] = todayStr();
+  if (!state.sessionTimes) state.sessionTimes = {};
+  if (!state.sessionTimes[key]) state.sessionTimes[key] = { start: Date.now() };
 }
 
 /* ── BODY WEIGHT ── */
@@ -811,6 +905,7 @@ const signed = (v, dp) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toF
 function renderBodyView() {
   const dateEl = document.getElementById('bwDate');
   if (!dateEl.value) dateEl.value = todayStr();
+  renderSteps();
   const st = bodyStats();
   const statsEl = document.getElementById('bwStats');
   const adviceEl = document.getElementById('bwAdvice');
@@ -897,8 +992,75 @@ function buildBodyChart() {
   });
 }
 
+/* ── STEPS AND ACTIVITY ──
+   Walking burn (above resting) ≈ 0.5 kcal per kg per km.
+   Distance = steps × stride, stride ≈ 0.415 × height. */
+function currentKg() {
+  return state.bodyweight && state.bodyweight.length ? state.bodyweight[state.bodyweight.length - 1].kg : state.manualKg;
+}
+function walkKcal(steps) {
+  const kg = currentKg();
+  if (!kg || !steps) return 0;
+  const km = steps * (state.heightCm || 197) * 0.415 / 100 / 1000;
+  return 0.5 * kg * km;
+}
+
+function saveSteps() {
+  const date = document.getElementById('stDate').value || todayStr();
+  const n = parseInt(document.getElementById('stSteps').value, 10);
+  if (isNaN(n) || n < 0 || n > 100000) { showToast('Enter your step count'); return; }
+  const list = (state.steps || []).filter(e => e.date !== date);
+  if (n > 0) list.push({ date, steps: n });
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  state.steps = list;
+  saveState();
+  document.getElementById('stSteps').value = '';
+  renderSteps();
+  showToast(n > 0 ? n.toLocaleString() + ' steps saved — ' + fmtDate(date) : 'Steps removed — ' + fmtDate(date));
+}
+
+function setHeight(v) {
+  const n = parseInt(v, 10);
+  if (n >= 100 && n <= 250) { state.heightCm = n; saveState(); renderSteps(); }
+}
+
+// Net training burn (above resting: MET − 1) for sessions logged in the last 7 days.
+function trainingKcalWindow(endDay) {
+  let total = 0;
+  Object.entries(state.sessionDates || {}).forEach(([key, date]) => {
+    const n = dayNum(date);
+    if (n > endDay - 7 && n <= endDay) {
+      const b = burnFor(key);
+      if (b.kcal) total += (b.met - 1) * b.bw * b.mins / 60;
+    }
+  });
+  return total;
+}
+
+function renderSteps() {
+  const dEl = document.getElementById('stDate');
+  if (!dEl.value) dEl.value = todayStr();
+  const hEl = document.getElementById('stHeight');
+  if (document.activeElement !== hEl) hEl.value = state.heightCm || '';
+  const el = document.getElementById('stStats');
+  const list = state.steps || [];
+  const end = dayNum(todayStr());
+  const week = list.filter(e => { const n = dayNum(e.date); return n > end - 7 && n <= end; });
+  const avgSteps = week.length ? week.reduce((a, e) => a + e.steps, 0) / week.length : null;
+  const kg = currentKg();
+  const walkAvg = avgSteps !== null && kg ? walkKcal(avgSteps) : null;
+  const trainAvg = kg ? trainingKcalWindow(end) / 7 : null;
+  const latest = list.length ? list[list.length - 1] : null;
+  const r10 = v => Math.round(v / 10) * 10;
+
+  el.innerHTML = `
+    <div class="stat-card"><div class="stat-label">Steps · 7-day avg</div><div class="stat-val">${avgSteps !== null ? Math.round(avgSteps).toLocaleString() : '—'}</div><div class="stat-sub">${week.length ? week.length + ' day' + (week.length > 1 ? 's' : '') + ' logged' : 'log tonight'}${latest ? ' · last ' + latest.steps.toLocaleString() : ''}</div></div>
+    <div class="stat-card"><div class="stat-label">Walking · per day</div><div class="stat-val">${walkAvg !== null ? '≈' + r10(walkAvg) : '—'}</div><div class="stat-sub">${kg ? 'kcal above resting' : 'needs a weigh-in'}</div></div>
+    <div class="stat-card" style="grid-column:1/-1"><div class="stat-label">Activity burn · 7-day avg per day</div><div class="stat-val">${walkAvg !== null || trainAvg ? '≈' + r10((walkAvg || 0) + (trainAvg || 0)) + ' kcal' : '—'}</div><div class="stat-sub">walking ≈${walkAvg !== null ? r10(walkAvg) : 0} + training ≈${trainAvg ? r10(trainAvg) : 0} · above resting · already in your 2,500 target, not extra food</div></div>`;
+}
+
 /* ── FULL BACKUP / RESTORE ── */
-const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift', 'bodyweight', 'sessionDates'];
+const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift', 'bodyweight', 'sessionDates', 'sessionTimes', 'manualKg', 'steps', 'heightCm'];
 
 function backupAll() {
   const payload = { app: 'ironlog', version: 2, exportedAt: new Date().toISOString() };
@@ -949,6 +1111,10 @@ function restoreFromFile(input) {
       if (typeof data.currentLift === 'string') state.currentLift = data.currentLift;
       state.bodyweight = weighIns.sort((a, b) => a.date.localeCompare(b.date));
       state.sessionDates = (data.sessionDates && typeof data.sessionDates === 'object') ? data.sessionDates : {};
+      state.sessionTimes = (data.sessionTimes && typeof data.sessionTimes === 'object') ? data.sessionTimes : {};
+      state.manualKg = parseFloat(data.manualKg) || null;
+      state.steps = Array.isArray(data.steps) ? data.steps.filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.steps > 0) : [];
+      state.heightCm = parseInt(data.heightCm, 10) || state.heightCm;
       const days = programme.map(d => d.day);
       if (!days.includes(state.currentDay)) state.currentDay = days[0];
       state.openEditDay = null; state.renamingDay = null; state.openNotes = {};

@@ -92,6 +92,18 @@
       <div class="stats-grid" id="bwStats"></div>
       <div id="bwAdvice" class="bw-advice" style="display:none"></div>
       <div class="divider"></div>
+      <div class="section-label">Steps and activity</div>
+      <div class="bw-entry" style="padding-top:0">
+        <div class="bw-entry-row">
+          <label class="bw-field"><span>Date</span><input type="date" id="stDate"></label>
+          <label class="bw-field"><span>Steps</span><input type="number" id="stSteps" inputmode="numeric" step="1" min="0" placeholder="—"></label>
+          <label class="bw-field"><span>Height cm</span><input type="number" id="stHeight" inputmode="numeric" step="1" min="100" max="250" onchange="setHeight(this.value)"></label>
+        </div>
+        <button class="import-btn bw-save" onclick="saveSteps()">Save steps</button>
+        <div class="import-note">End of the day, from Samsung Health. Same date again overwrites; 0 deletes.</div>
+      </div>
+      <div class="stats-grid" id="stStats"></div>
+      <div class="divider"></div>
       <div class="section-label">Weight · 7-day average</div>
       <div class="chart-wrap">
         <div style="position:relative;width:100%;height:240px"><canvas id="bwChart"></canvas></div>

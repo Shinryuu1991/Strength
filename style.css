@@ -570,3 +570,21 @@ input[type=number] { -moz-appearance: textfield; }
   box-shadow: 0 8px 24px rgba(0,0,0,0.5);
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ── SESSION BURN ── */
+.burn-card { margin: .5rem 1rem 0; padding: 14px; background: var(--bg2); border-radius: var(--radius-lg); }
+.burn-val { font-family: var(--fn); font-size: 38px; font-weight: 600; line-height: 1; color: var(--accent); }
+.burn-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.burn-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.burn-field span {
+  font-family: var(--fn); font-size: 12px; font-weight: 500; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--text2);
+}
+.burn-field input, .burn-static {
+  font-family: var(--fn); font-size: 22px; font-weight: 600; color: var(--text);
+  background: var(--bg3); border: none; border-radius: var(--radius); padding: 7px 8px; width: 100%; min-width: 0;
+}
+.burn-static { background: transparent; padding-left: 0; }
+.burn-field input:focus { outline: 1.5px solid var(--accent); }
+.burn-field em { font-style: normal; font-size: 11px; color: var(--text3); }
+.burn-note { font-size: 12px; color: var(--text2); margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
