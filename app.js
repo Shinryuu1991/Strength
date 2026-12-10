@@ -44,6 +44,8 @@ let state = {
   sessionDates: {},    // sessionKey -> 'YYYY-MM-DD' of first entry
   sessionTimes: {},    // sessionKey -> {start, end, mins} for the burn estimate
   manualKg: null,      // body weight used for burn when the Body tab is empty
+  steps: [],           // [{date:'YYYY-MM-DD', steps:Number}] daily totals from the phone
+  heightCm: 197,       // for stride length in the walking estimate
 };
 
 /* ── PERSISTENCE ── */
@@ -903,6 +905,7 @@ const signed = (v, dp) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toF
 function renderBodyView() {
   const dateEl = document.getElementById('bwDate');
   if (!dateEl.value) dateEl.value = todayStr();
+  renderSteps();
   const st = bodyStats();
   const statsEl = document.getElementById('bwStats');
   const adviceEl = document.getElementById('bwAdvice');
@@ -989,8 +992,75 @@ function buildBodyChart() {
   });
 }
 
+/* ── STEPS AND ACTIVITY ──
+   Walking burn (above resting) ≈ 0.5 kcal per kg per km.
+   Distance = steps × stride, stride ≈ 0.415 × height. */
+function currentKg() {
+  return state.bodyweight && state.bodyweight.length ? state.bodyweight[state.bodyweight.length - 1].kg : state.manualKg;
+}
+function walkKcal(steps) {
+  const kg = currentKg();
+  if (!kg || !steps) return 0;
+  const km = steps * (state.heightCm || 197) * 0.415 / 100 / 1000;
+  return 0.5 * kg * km;
+}
+
+function saveSteps() {
+  const date = document.getElementById('stDate').value || todayStr();
+  const n = parseInt(document.getElementById('stSteps').value, 10);
+  if (isNaN(n) || n < 0 || n > 100000) { showToast('Enter your step count'); return; }
+  const list = (state.steps || []).filter(e => e.date !== date);
+  if (n > 0) list.push({ date, steps: n });
+  list.sort((a, b) => a.date.localeCompare(b.date));
+  state.steps = list;
+  saveState();
+  document.getElementById('stSteps').value = '';
+  renderSteps();
+  showToast(n > 0 ? n.toLocaleString() + ' steps saved — ' + fmtDate(date) : 'Steps removed — ' + fmtDate(date));
+}
+
+function setHeight(v) {
+  const n = parseInt(v, 10);
+  if (n >= 100 && n <= 250) { state.heightCm = n; saveState(); renderSteps(); }
+}
+
+// Net training burn (above resting: MET − 1) for sessions logged in the last 7 days.
+function trainingKcalWindow(endDay) {
+  let total = 0;
+  Object.entries(state.sessionDates || {}).forEach(([key, date]) => {
+    const n = dayNum(date);
+    if (n > endDay - 7 && n <= endDay) {
+      const b = burnFor(key);
+      if (b.kcal) total += (b.met - 1) * b.bw * b.mins / 60;
+    }
+  });
+  return total;
+}
+
+function renderSteps() {
+  const dEl = document.getElementById('stDate');
+  if (!dEl.value) dEl.value = todayStr();
+  const hEl = document.getElementById('stHeight');
+  if (document.activeElement !== hEl) hEl.value = state.heightCm || '';
+  const el = document.getElementById('stStats');
+  const list = state.steps || [];
+  const end = dayNum(todayStr());
+  const week = list.filter(e => { const n = dayNum(e.date); return n > end - 7 && n <= end; });
+  const avgSteps = week.length ? week.reduce((a, e) => a + e.steps, 0) / week.length : null;
+  const kg = currentKg();
+  const walkAvg = avgSteps !== null && kg ? walkKcal(avgSteps) : null;
+  const trainAvg = kg ? trainingKcalWindow(end) / 7 : null;
+  const latest = list.length ? list[list.length - 1] : null;
+  const r10 = v => Math.round(v / 10) * 10;
+
+  el.innerHTML = `
+    <div class="stat-card"><div class="stat-label">Steps · 7-day avg</div><div class="stat-val">${avgSteps !== null ? Math.round(avgSteps).toLocaleString() : '—'}</div><div class="stat-sub">${week.length ? week.length + ' day' + (week.length > 1 ? 's' : '') + ' logged' : 'log tonight'}${latest ? ' · last ' + latest.steps.toLocaleString() : ''}</div></div>
+    <div class="stat-card"><div class="stat-label">Walking · per day</div><div class="stat-val">${walkAvg !== null ? '≈' + r10(walkAvg) : '—'}</div><div class="stat-sub">${kg ? 'kcal above resting' : 'needs a weigh-in'}</div></div>
+    <div class="stat-card" style="grid-column:1/-1"><div class="stat-label">Activity burn · 7-day avg per day</div><div class="stat-val">${walkAvg !== null || trainAvg ? '≈' + r10((walkAvg || 0) + (trainAvg || 0)) + ' kcal' : '—'}</div><div class="stat-sub">walking ≈${walkAvg !== null ? r10(walkAvg) : 0} + training ≈${trainAvg ? r10(trainAvg) : 0} · above resting · already in your 2,500 target, not extra food</div></div>`;
+}
+
 /* ── FULL BACKUP / RESTORE ── */
-const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift', 'bodyweight', 'sessionDates', 'sessionTimes', 'manualKg'];
+const BACKUP_FIELDS = ['cycle', 'week', 'programme', 'logData', 'currentLift', 'bodyweight', 'sessionDates', 'sessionTimes', 'manualKg', 'steps', 'heightCm'];
 
 function backupAll() {
   const payload = { app: 'ironlog', version: 2, exportedAt: new Date().toISOString() };
@@ -1043,6 +1113,8 @@ function restoreFromFile(input) {
       state.sessionDates = (data.sessionDates && typeof data.sessionDates === 'object') ? data.sessionDates : {};
       state.sessionTimes = (data.sessionTimes && typeof data.sessionTimes === 'object') ? data.sessionTimes : {};
       state.manualKg = parseFloat(data.manualKg) || null;
+      state.steps = Array.isArray(data.steps) ? data.steps.filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.steps > 0) : [];
+      state.heightCm = parseInt(data.heightCm, 10) || state.heightCm;
       const days = programme.map(d => d.day);
       if (!days.includes(state.currentDay)) state.currentDay = days[0];
       state.openEditDay = null; state.renamingDay = null; state.openNotes = {};
